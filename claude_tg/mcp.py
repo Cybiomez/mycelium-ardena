@@ -25,10 +25,11 @@ from .daemon import DaemonError
 log = logging.getLogger(__name__)
 
 PROTOCOL = "2025-06-18"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 INSTRUCTIONS = (
-    "Инструменты Telegram-бота Алексея (ClaudeTG): напоминания, задания по расписанию и сообщения в Telegram. "
+    "Инструменты Telegram-бота Алексея (ClaudeTG): напоминания, задания по расписанию, сообщения в Telegram "
+    "и сообщения людям по его просьбе (через черновик на согласование). "
     "Договорились о сроке, отложили дело, Алексей попросил напомнить — ставь напоминание и называй в ответе, "
     "когда оно придёт. Время — по Москве. Тихие часы (22–08) бот соблюдает сам: ночью приходит без звука."
 )
@@ -100,6 +101,33 @@ TOOLS = [
                        "со своим определением и при расхождении ничего не делает.",
         "inputSchema": {"type": "object", "required": ["from_session", "to_session"], "properties": {
             "from_session": {"type": "string"}, "to_session": {"type": "string"}}},
+    },
+    {
+        "name": "contact_message",
+        "description": "Написать человеку в Telegram от имени Ардены — помощника Алексея. ТОЛЬКО по просьбе Алексея "
+                       "(«напиши Карине, что…»). Сразу ничего не уходит: Алексею в тему приходит черновик с кнопками "
+                       "«Отправить / Отмена». Правка — новый вызов с исправленным текстом (прежний черновик снимется). "
+                       "when — отправить позже: после «Отправить» текст уйдёт в срок без модели. Пиши от лица "
+                       "помощника («Алексей просил передать…»), без подписи. Нет человека в списке — вернёт "
+                       "ссылку-приглашение: отдай её Алексею.",
+        "inputSchema": {"type": "object", "required": ["to", "text"], "properties": {
+            "to": {"type": "string", "description": "Короткое имя, имя из Telegram или @username."},
+            "text": {"type": "string", "description": "Текст сообщения (markdown)."},
+            "when": {"type": "string", "description": "Необязательно: когда отправить, по Москве — как в "
+                                                      "reminder_create. Без него — сразу после «Отправить»."},
+        }},
+    },
+    {
+        "name": "contact_list",
+        "description": "Люди, которым Ардена может писать, ждущие черновики и отложенные сообщения, ссылка-приглашение.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "contact_rename",
+        "description": "Дать человеку короткое имя, по которому Алексей к нему обращается («Карина»).",
+        "inputSchema": {"type": "object", "required": ["who", "name"], "properties": {
+            "who": {"type": "string", "description": "Текущее имя или @username."},
+            "name": {"type": "string"}}},
     },
     {
         "name": "message_send",
@@ -255,6 +283,28 @@ class McpServer:
                         return ("Прежняя сессия занята: открыта в VS Code / терминале или в ней идёт ход. "
                                 "Попросите Алексея закрыть её вкладку и повторите."), True
                     return f"Не передано: {s}", True
+            if name == "contact_message":
+                text = (args.get("text") or "").strip()
+                if not text:
+                    return "Пустой текст.", True
+                due = None
+                if (args.get("when") or "").strip():
+                    due, _ = schedule.parse_parts(args["when"], None, tz)
+                topic_id, where = self._topic_for("this", caller)
+                chat, thread, _ = p.target({"topic_id": topic_id})
+                o = await self.b.contacts.draft(args.get("to"), text, due, chat, thread)
+                c = self.b.store.contact(o["user_id"])
+                return (f"Черновик #{o['id']} для {c['name']} показан Алексею ({where}). Уйдёт только после его "
+                        f"кнопки «Отправить»{', в ' + schedule.fmt(due, tz) + ' МСК' if due else ''}."), False
+            if name == "contact_list":
+                return self.b.contacts.describe(), False
+            if name == "contact_rename":
+                c = self.b.contacts.find(args.get("who"))
+                new_name = (args.get("name") or "").strip()
+                if not new_name:
+                    return "Пустое имя.", True
+                self.b.store.contact_update(c["user_id"], name=new_name)
+                return f"Теперь «{new_name}»: {self.b.contacts.label(self.b.store.contact(c['user_id']))}.", False
             if name == "message_send":
                 text = (args.get("text") or "").strip()
                 if not text:
