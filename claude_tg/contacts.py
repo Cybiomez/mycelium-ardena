@@ -147,6 +147,24 @@ class Contacts:
         m = await self.b.out.send(chat, self._card_text(o, c), thread_id=thread, markup=self._card_kb(o))
         return st.out_update(o["id"], card_chat=chat, card_thread=thread, card_msg=m.message_id)
 
+    async def send_now(self, who, text, due_at, chat, thread):
+        """Текст уже согласован с Алексеем в разговоре (VS Code / терминал): без карточки с кнопками.
+        Сразу — отправить и показать «✅ Отправлено»; со сроком — поставить в очередь с кнопкой отмены."""
+        st = self.b.store
+        c = self.find(who)
+        o = st.out_add(c["user_id"], text, due_at)
+        o = st.out_update(o["id"], card_chat=chat, card_thread=thread)
+        if due_at:
+            o = st.out_update(o["id"], state="scheduled")
+            m = await self.b.out.send(chat, self._card_text(o, c, f"⏳ Отправлю {render.esc(schedule.fmt(due_at, self.b.cfg.tz))} МСК"),
+                                      thread_id=thread, markup=self._card_kb(o))
+            return st.out_update(o["id"], card_msg=m.message_id)
+        if await self.send(o):
+            o = st.out_get(o["id"])
+            await self.b.out.send(chat, f"✅ <b>Отправлено — {render.esc(c['name'])}</b>, {render.esc(self.b.out.now_str())}\n\n"
+                                  f"{render.to_html(text)}", thread_id=thread)
+        return st.out_get(o["id"])
+
     def _card_text(self, o, c, status=None):
         when = (f"\n🕐 Отправка: {render.esc(schedule.fmt(o['due_at'], self.b.cfg.tz))} МСК"
                 if o["due_at"] else "")
@@ -216,14 +234,14 @@ class Contacts:
             o = st.out_update(o["id"], state="failed", error=str(e)[:300])
             await self._card_edit(o, f"⚠ Не отправлено: {render.esc(str(e)[:200])}")
             if o["card_chat"]:
-                await b.out.send(o["card_chat"], f"⚠ Сообщение для {render.esc(c['name'] if c else '?')} "
-                                 f"не отправлено: {render.esc(str(e)[:200])}", thread_id=o["card_thread"])
+                await b.out.send(o["card_chat"], f"⚠ Не отправлено — {render.esc(c['name'] if c else '?')}: "
+                                 f"{render.esc(str(e)[:200])}", thread_id=o["card_thread"])
             return False
         o = st.out_update(o["id"], state="sent", sent_at=int(time.time()))
         note = f" (опоздало на {int(late // 60)} мин — бот был недоступен)" if late > LATE_NOTE else ""
         await self._card_edit(o, f"✅ Отправлено {render.esc(b.out.now_str())}{note}")
         if o["due_at"] and o["card_chat"]:              # отложенное — заметное сообщение, карточка могла уехать вверх
-            await b.out.send(o["card_chat"], f"✅ Отправлено {render.esc(c['name'])}: «{render.esc(o['text'][:80])}»{note}",
+            await b.out.send(o["card_chat"], f"✅ Отправлено — {render.esc(c['name'])}: «{render.esc(o['text'][:80])}»{note}",
                              thread_id=o["card_thread"])
         return True
 

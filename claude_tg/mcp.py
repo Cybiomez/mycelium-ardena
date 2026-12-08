@@ -107,6 +107,9 @@ TOOLS = [
         "description": "Написать человеку в Telegram от имени Ардены — помощника Алексея. ТОЛЬКО по просьбе Алексея "
                        "(«напиши Карине, что…»). Сразу ничего не уходит: Алексею в тему приходит черновик с кнопками "
                        "«Отправить / Отмена». Правка — новый вызов с исправленным текстом (прежний черновик снимется). "
+                       "Если разговор идёт НЕ в Telegram (VS Code, терминал): сначала покажи текст Алексею прямо в ответе, "
+                       "и только после его явного «ок, отправляй» вызови с send_now=true — уйдёт без кнопок. "
+                       "В Telegram send_now не ставь: там черновик с кнопками. "
                        "when — отправить позже: после «Отправить» текст уйдёт в срок без модели. Пиши от лица "
                        "помощника («Алексей просил передать…»), без подписи. Нет человека в списке — вернёт "
                        "ссылку-приглашение: отдай её Алексею.",
@@ -115,6 +118,8 @@ TOOLS = [
             "text": {"type": "string", "description": "Текст сообщения (markdown)."},
             "when": {"type": "string", "description": "Необязательно: когда отправить, по Москве — как в "
                                                       "reminder_create. Без него — сразу после «Отправить»."},
+            "send_now": {"type": "boolean", "description": "true — Алексей уже одобрил ЭТОТ текст в разговоре "
+                                                           "вне Telegram: отправить без черновика (или поставить на when)."},
         }},
     },
     {
@@ -292,6 +297,14 @@ class McpServer:
                     due, _ = schedule.parse_parts(args["when"], None, tz)
                 topic_id, where = self._topic_for("this", caller)
                 chat, thread, _ = p.target({"topic_id": topic_id})
+                if args.get("send_now") is True:
+                    o = await self.b.contacts.send_now(args.get("to"), text, due, chat, thread)
+                    c = self.b.store.contact(o["user_id"])
+                    if o["state"] == "scheduled":
+                        return f"Сообщение #{o['id']} для {c['name']} уйдёт {schedule.fmt(due, tz)} МСК ({where}).", False
+                    if o["state"] == "sent":
+                        return f"Отправлено {c['name']}; Алексею показано в {where}.", False
+                    return f"Не отправлено: {o['error']}", True
                 o = await self.b.contacts.draft(args.get("to"), text, due, chat, thread)
                 c = self.b.store.contact(o["user_id"])
                 return (f"Черновик #{o['id']} для {c['name']} показан Алексею ({where}). Уйдёт только после его "
