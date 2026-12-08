@@ -617,6 +617,11 @@ class ClaudeTG:
         turn.place, turn.question, turn.inline_type = place, question, inline_type
         if not inline_id and place.kind in ("home", "private"):   # в чужих чатах — посторонние
             turn.extra_rows = lambda ans: files.rows(self.store, ans, InlineKeyboardButton)
+            # Звук — только у последнего ответа: если в этой теме ждут ещё ходы, этот приходит беззвучно.
+            # В чужих чатах не звеним вовсе — уведомление получили бы и посторонние.
+            turn.ping = lambda t=turn: not any(o is not t and not o.done and not o.inline_id
+                                               and o.chat_id == t.chat_id and o.thread_id == t.thread_id
+                                               for o in self.turns.values())
         turn.topic_id = topic["id"] if topic else None
         self.turns[job] = turn
         if inline_id:
