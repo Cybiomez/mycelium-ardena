@@ -327,7 +327,7 @@ class Turn:
         else:
             chunks[-1] = last
         await self.ensure_message()
-        # Звук — только у последнего куска итога (просьба Алексея 08-12-2026): правка живого
+        # Звук и упоминание — только у последнего куска итога (просьба Алексея 08-12-2026): правка живого
         # сообщения уведомления не даёт, поэтому последний кусок уходит НОВЫМ сообщением,
         # а если кусок один — живое сообщение удаляется и итог приходит заново. Остальное — беззвучно.
         # Тихие часы по-прежнему соблюдает tgio.Out (silent=None → по часам).
@@ -344,6 +344,12 @@ class Turn:
             except Exception as e:      # не удалилось — итог правкой, как раньше (без звука)
                 log.warning("живое сообщение хода %s не удалилось: %s", self.job_id, e)
                 ping = False
+        if ping:                            # упоминание — в последнем куске (уведомления группы выключены)
+            tag = self.out.tag(self.chat_id)
+            if tag and render.visible_len(chunks[-1] + tag) > render.LIMIT:
+                chunks.append(tag.strip())
+            elif tag:
+                chunks[-1] += tag
         for i, ch in enumerate(chunks):
             last = i == len(chunks) - 1
             mk = markup if last else None

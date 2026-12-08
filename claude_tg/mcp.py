@@ -324,8 +324,11 @@ class McpServer:
                     return "Пустой текст.", True
                 topic_id, where = self._topic_for(args.get("target"), caller)
                 chat, thread, _ = p.target({"topic_id": topic_id})
-                for ch in render.split_markdown(text):
-                    await self.b.out.send(chat, render.to_html(ch), thread_id=thread)
+                parts = render.split_markdown(text)
+                for i, ch in enumerate(parts):
+                    last = i == len(parts) - 1
+                    await self.b.out.send(chat, render.to_html(ch) + (self.b.out.tag(chat) if last else ""),
+                                          thread_id=thread, silent=None if last else True)
                 return f"Отправлено → {where}.", False
             return f"Нет инструмента {name}.", True
         except schedule.ParseError as e:

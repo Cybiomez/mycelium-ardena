@@ -122,7 +122,8 @@ class Planner:
 
     async def send_reminder(self, r, late=0, nag=False):
         chat, thread, _ = self.target(r)
-        m = await self.b.out.send(chat, self._text(r, late, nag), thread_id=thread, markup=self._markup(r))
+        m = await self.b.out.send(chat, self._text(r, late, nag) + self.b.out.tag(chat), thread_id=thread,
+                                  markup=self._markup(r))
         now = int(time.time())
         fields = dict(sent_at=now, msg_chat=chat, msg_id=m.message_id, nags=r["nags"] + 1 if nag else 0)
         if r["repeat"] and not nag:
