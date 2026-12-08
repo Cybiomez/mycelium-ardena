@@ -152,6 +152,10 @@ class ClaudeTG:
     async def _post_init(self, app):
         me = await app.bot.get_me()
         self.username = me.username
+        try:                                # имя для упоминания владельца (tgio.Out.tag)
+            self.out.owner_name = (await app.bot.get_chat(self.cfg.owner_id)).first_name or ""
+        except Exception as e:
+            log.warning("имя владельца: %s", e)
         prev = self.store.kv_get("bot_id")
         self.store.kv_set("bot_id", me.id)
         if prev and prev != me.id:         # сменили токен на другого бота (Altsy → Ardena)

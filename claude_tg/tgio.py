@@ -25,6 +25,17 @@ class Out:
         self.bot = bot
         self.cfg = cfg
         self.tz = ZoneInfo(cfg.tz)
+        self.owner_name = ""        # имя владельца из Telegram — бот узнаёт при старте (getChat)
+
+    # ---------- упоминание владельца ----------
+    def tag(self, chat_id) -> str:
+        """Упоминание владельца в конце сообщения домашней группы (08-12-2026): уведомления группы
+        у Алексея выключены, а упоминание приходит и в заглушённый чат. В личке не нужно.
+        Работает только в новом сообщении — правка упоминания не присылает."""
+        if chat_id != self.cfg.home_chat_id:
+            return ""
+        name = html.escape(self.owner_name or "владелец")
+        return f'\n\n🔔 <a href="tg://user?id={self.cfg.owner_id}">{name}</a>'
 
     # ---------- тихие часы ----------
     def silent(self) -> bool:

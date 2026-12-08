@@ -113,7 +113,7 @@ class Contacts:
         if msg.text:
             return await self._to_owner(f"{head}\n{render.esc(msg.text)}")
         chat, thread = self._tgchat()
-        await b.out.send(chat, head, thread_id=thread)
+        await b.out.send(chat, head + b.out.tag(chat), thread_id=thread)
         try:
             await b.out.call(b.app.bot.copy_message, chat_id=chat, from_chat_id=msg.chat.id,
                              message_id=msg.message_id, message_thread_id=thread,
@@ -133,7 +133,7 @@ class Contacts:
 
     async def _to_owner(self, html_text):
         chat, thread = self._tgchat()
-        await self.b.out.send(chat, html_text, thread_id=thread)
+        await self.b.out.send(chat, html_text + self.b.out.tag(chat), thread_id=thread)
 
     # ---------- черновик ----------
     async def draft(self, who, text, due_at, chat, thread):
