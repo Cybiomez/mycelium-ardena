@@ -26,6 +26,7 @@ from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, 
 from . import render
 from .daemon import Daemon, DaemonError
 from .db import Store
+from .contacts import Contacts
 from .mcp import McpServer
 from .planner import Planner
 from .lifecycle import Lifecycle
@@ -130,6 +131,7 @@ class ClaudeTG:
         self.planner = Planner(self)
         self.wizard = Wizard(self)
         self.lifecycle = Lifecycle(self)
+        self.contacts = Contacts(self)
         self._planner_task = None
         self.mcp = McpServer(self, int(os.environ.get("CLAUDE_TG_MCP_PORT", "8790")))
         # Отправка хода и разбор событий — под одной блокировкой: иначе события нового хода
@@ -280,6 +282,10 @@ class ClaudeTG:
     async def on_my_member(self, update: Update, ctx):
         """Бота добавил в чат не владелец — молча выходим (ТЗ §11 п. 1)."""
         m = update.my_chat_member
+        if m.chat.type == ChatType.PRIVATE:          # личка: человек остановил бота (ТЗ §15.3)
+            if m.new_chat_member.status == "kicked" and not self._is_owner(m.from_user):
+                await self.contacts.on_blocked(m.chat.id)
+            return
         if m.new_chat_member.status in ("member", "administrator") and not self._is_owner(m.from_user):
             try:
                 await ctx.bot.leave_chat(m.chat.id)
@@ -301,6 +307,8 @@ class ClaudeTG:
         if chat.id == self.cfg.home_chat_id and await self._forum_service(msg):
             return
         if not self._is_owner(msg.from_user):
+            if chat.type == ChatType.PRIVATE and msg.from_user:   # люди, которым бот пишет по поручению
+                await self.contacts.on_private(msg)
             return
         text = msg.text or msg.caption or ""
         if self.store.locked():
@@ -1263,6 +1271,9 @@ class ClaudeTG:
                 wid, _, tail = rest.partition(":")
                 action, _, arg = tail.partition(":")
                 return await self.wizard.on_button(cq, wid, action, arg)
+            if kind == "ob":                  # черновик сообщения человеку: ob:go|no:<id>
+                action, _, oid = rest.partition(":")
+                return await self.contacts.on_button(cq, action, int(oid))
             if kind == "rl":                  # список /reminders
                 return await self.on_list_button(cq, rest)
             if kind == "rmd":                 # rmd:<действие>:<id>[:доп. параметры выбора времени]

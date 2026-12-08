@@ -64,6 +64,7 @@ class Planner:
                 await self.fire(r, now)
             except Exception:
                 log.exception("напоминание #%s", r["id"])
+        await self.b.contacts.tick(now)  # отложенные сообщения людям — без модели (ТЗ §15.3)
         for r in self.b.store.rem_unanswered(now - NAG_AFTER):
             if r["nags"] < MAX_NAGS and not r["repeat"]:
                 try:

@@ -57,6 +57,26 @@ class Store:
                 created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_rem_due ON reminders(state, due_at);
+            CREATE TABLE IF NOT EXISTS contacts (     -- люди, которым бот пишет по поручению (ТЗ §15.3)
+                user_id INTEGER PRIMARY KEY,           -- id в Telegram = id лички с ботом
+                name TEXT NOT NULL,                    -- короткое имя для Алексея («Карина»)
+                tg_name TEXT,                          -- имя и фамилия из Telegram
+                username TEXT,
+                state TEXT NOT NULL DEFAULT 'active',  -- active | blocked (человек остановил бота)
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS outbox (       -- черновики и отложенные сообщения людям
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                text TEXT NOT NULL,                    -- markdown
+                due_at INTEGER,                        -- UTC; NULL — сразу после «Отправить»
+                state TEXT NOT NULL DEFAULT 'draft',   -- draft | scheduled | sent | cancelled | failed
+                card_chat INTEGER, card_thread INTEGER, card_msg INTEGER,  -- карточка у Алексея
+                error TEXT,
+                created_at INTEGER NOT NULL,
+                sent_at INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_outbox_due ON outbox(state, due_at);
             CREATE TABLE IF NOT EXISTS live (
                 job_id INTEGER PRIMARY KEY,        -- живое сообщение хода: чтобы после рестарта
                 chat_id INTEGER,                   -- не осталось висеть «Думаю…»
@@ -171,6 +191,51 @@ class Store:
 
     def rem_active(self):
         return self.db.execute("SELECT * FROM reminders WHERE state = 'active' ORDER BY due_at").fetchall()
+
+    # ---------- люди и исходящие (ТЗ §15.3) ----------
+    def contact(self, user_id):
+        return self.db.execute("SELECT * FROM contacts WHERE user_id = ?", (user_id,)).fetchone()
+
+    def contacts(self):
+        return self.db.execute("SELECT * FROM contacts ORDER BY name").fetchall()
+
+    def contact_upsert(self, user_id, name, tg_name, username):
+        """Новый — с коротким именем name; знакомый — обновляем только данные Telegram и снимаем blocked."""
+        if self.contact(user_id):
+            self.db.execute("UPDATE contacts SET tg_name = ?, username = ?, state = 'active' WHERE user_id = ?",
+                            (tg_name, username, user_id))
+        else:
+            self.db.execute("INSERT INTO contacts (user_id, name, tg_name, username, created_at) VALUES (?, ?, ?, ?, ?)",
+                            (user_id, name, tg_name, username, int(time.time())))
+        return self.contact(user_id)
+
+    def contact_update(self, user_id, **fields):
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(f"UPDATE contacts SET {cols} WHERE user_id = ?", (*fields.values(), user_id))
+        return self.contact(user_id)
+
+    def out_add(self, user_id, text, due_at=None):
+        cur = self.db.execute("INSERT INTO outbox (user_id, text, due_at, created_at) VALUES (?, ?, ?, ?)",
+                              (user_id, text, due_at, int(time.time())))
+        return self.out_get(cur.lastrowid)
+
+    def out_get(self, oid):
+        return self.db.execute("SELECT * FROM outbox WHERE id = ?", (oid,)).fetchone()
+
+    def out_update(self, oid, **fields):
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(f"UPDATE outbox SET {cols} WHERE id = ?", (*fields.values(), oid))
+        return self.out_get(oid)
+
+    def out_drafts(self, user_id):
+        return self.db.execute("SELECT * FROM outbox WHERE user_id = ? AND state = 'draft'", (user_id,)).fetchall()
+
+    def out_due(self, now):
+        return self.db.execute("SELECT * FROM outbox WHERE state = 'scheduled' AND due_at <= ? ORDER BY due_at",
+                               (int(now),)).fetchall()
+
+    def out_pending(self):
+        return self.db.execute("SELECT * FROM outbox WHERE state IN ('draft', 'scheduled') ORDER BY id").fetchall()
 
     # ---------- живые сообщения (переживание рестарта) ----------
     def live_add(self, job_id, chat_id, message_id, inline_id=None):
