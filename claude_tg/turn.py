@@ -77,6 +77,7 @@ class Turn:
         self.on_created = on_created         # fn(turn) — запомнить живое сообщение (переживание рестарта)
         self.on_done = on_done              # fn(turn) — забыть живое сообщение
         self.extra_rows = None              # fn(answer_md) -> ряды кнопок под итогом (файлы)
+        self.ping = None                    # fn() -> bool: последний кусок итога — новым сообщением со звуком
         self.msg_id = None
         self.status = "⏳ Жду очереди"
         self.started = None
@@ -326,12 +327,31 @@ class Turn:
         else:
             chunks[-1] = last
         await self.ensure_message()
+        # Звук — только у последнего куска итога (просьба Алексея 08-12-2026): правка живого
+        # сообщения уведомления не даёт, поэтому последний кусок уходит НОВЫМ сообщением,
+        # а если кусок один — живое сообщение удаляется и итог приходит заново. Остальное — беззвучно.
+        # Тихие часы по-прежнему соблюдает tgio.Out (silent=None → по часам).
+        ping = False
+        if self.ping:
+            try:
+                ping = bool(self.ping())
+            except Exception:
+                log.exception("ping хода %s", self.job_id)
+        if ping and len(chunks) == 1:
+            try:
+                await self.out.bot.delete_message(chat_id=self.chat_id, message_id=self.msg_id)
+                self.msg_id = None
+            except Exception as e:      # не удалилось — итог правкой, как раньше (без звука)
+                log.warning("живое сообщение хода %s не удалилось: %s", self.job_id, e)
+                ping = False
         for i, ch in enumerate(chunks):
-            mk = markup if i == len(chunks) - 1 else None
-            if i == 0:
+            last = i == len(chunks) - 1
+            mk = markup if last else None
+            if i == 0 and self.msg_id:
                 await self.out.edit(ch, chat_id=self.chat_id, message_id=self.msg_id, markup=mk)
             else:
-                await self.out.send(self.chat_id, ch, thread_id=self.thread_id, markup=mk)
+                await self.out.send(self.chat_id, ch, thread_id=self.thread_id, markup=mk,
+                                    silent=None if (ping and last) else True)
         if len(answer) > DOC_THRESHOLD:
             await self.out.send_document(self.chat_id, answer.encode(), "ответ.md", thread_id=self.thread_id,
-                                         caption="Полный ответ файлом")
+                                         caption="Полный ответ файлом", silent=True)

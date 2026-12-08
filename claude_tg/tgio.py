@@ -85,8 +85,9 @@ class Out:
         kw["reply_markup"] = markup
         return await self._call(self.bot.edit_message_text, **kw)
 
-    async def send_document(self, chat_id, data: bytes, filename, thread_id=None, caption=None):
-        kw = dict(chat_id=chat_id, document=data, filename=filename, disable_notification=self.silent())
+    async def send_document(self, chat_id, data: bytes, filename, thread_id=None, caption=None, silent=None):
+        kw = dict(chat_id=chat_id, document=data, filename=filename,
+                  disable_notification=self.silent() if silent is None else silent)
         if thread_id:
             kw["message_thread_id"] = thread_id
         if caption:
