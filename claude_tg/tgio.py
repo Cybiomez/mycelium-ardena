@@ -35,7 +35,7 @@ class Out:
         if chat_id != self.cfg.home_chat_id:
             return ""
         name = html.escape(self.owner_name or "владелец")
-        return f'\n\n🔔 <a href="tg://user?id={self.cfg.owner_id}">{name}</a>'
+        return f'\n\n👤 <a href="tg://user?id={self.cfg.owner_id}">{name}</a>'
 
     # ---------- тихие часы ----------
     def silent(self) -> bool:
