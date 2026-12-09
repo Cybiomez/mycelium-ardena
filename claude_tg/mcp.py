@@ -142,6 +142,14 @@ TOOLS = [
             "text": {"type": "string"}, "target": _TARGET,
         }},
     },
+    {
+        "name": "quiet_set",
+        "description": "Тихий режим темы (как /quiet): ответы и сообщения темы приходят без звука и без упоминания "
+                       "Алексея. Включай, когда работаешь сам, без его участия; выключай, когда нужен он.",
+        "inputSchema": {"type": "object", "required": ["on"], "properties": {
+            "on": {"type": "boolean"}, "target": _TARGET,
+        }},
+    },
 ]
 
 
@@ -324,12 +332,19 @@ class McpServer:
                     return "Пустой текст.", True
                 topic_id, where = self._topic_for(args.get("target"), caller)
                 chat, thread, _ = p.target({"topic_id": topic_id})
+                loud = not self.b.quiet_on(topic_id)
                 parts = render.split_markdown(text)
                 for i, ch in enumerate(parts):
-                    last = i == len(parts) - 1
+                    last = i == len(parts) - 1 and loud
                     await self.b.out.send(chat, render.to_html(ch) + (self.b.out.tag(chat) if last else ""),
                                           thread_id=thread, silent=None if last else True)
-                return f"Отправлено → {where}.", False
+                return f"Отправлено → {where}{'' if loud else ' (тихо)'}.", False
+            if name == "quiet_set":
+                topic_id, where = self._topic_for(args.get("target"), caller)
+                if not topic_id:
+                    return "Тихий режим — только для темы-диалога.", True
+                self.b.store.kv_set(f"quiet:{topic_id}", bool(args.get("on")))
+                return f"Тихий режим {'включён' if args.get('on') else 'выключен'} → {where}.", False
             return f"Нет инструмента {name}.", True
         except schedule.ParseError as e:
             return f"Время: {e}", True

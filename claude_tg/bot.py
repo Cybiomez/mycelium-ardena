@@ -52,6 +52,7 @@ HELP_HOME = (
     "/fresh — начать тему с новой сессии (прежняя в архив) · /back — вернуть прежнюю\n"
     "/delete — удалить тему и сессию (архив 90 дней, потом безвозвратно)\n"
     "/mirror on|off — дублировать в тему ходы из VS Code/чужих чатов\n"
+    "/quiet on|off — тихий режим темы: ответы без звука и без упоминания (для работы без вас)\n"
     "/queue — очередь · /usage — лимиты подписки\n"
     "/remind — новое напоминание: выбор даты и времени кнопками (или быстро: /remind завтра 9:00 текст)\n"
     "/task — задание мне по расписанию, так же · /reminders — список, удаление\n"
@@ -73,7 +74,7 @@ HELP_PRIVATE = (
 MENU = [   # описания короткие: в группе Telegram показывает «/cmd@бот», и длинное описание обрезается
     ("remind", "Напоминание"), ("reminders", "Напоминания"), ("task", "Задание мне"),
     ("settings", "Модель, effort"), ("stop", "Прервать ход"), ("context", "Контекст"),
-    ("queue", "Очередь"), ("usage", "Лимиты"), ("rename", "Переименовать"), ("fork", "Развилка темы"), ("mirror", "Дублирование"),
+    ("queue", "Очередь"), ("usage", "Лимиты"), ("rename", "Переименовать"), ("fork", "Развилка темы"), ("mirror", "Дублирование"), ("quiet", "Тихий режим"),
     ("fresh", "Новая сессия темы"), ("back", "Прежняя сессия"), ("delete", "Удалить тему"), ("archive", "Архив сессий"),
     ("new", "Новая тема"), ("attach", "Сессию в тему"), ("topics", "Темы"), ("defaults", "Настройки тем"),
     ("help", "Справка"),
@@ -278,6 +279,11 @@ class ClaudeTG:
     # =====================================================================
     def _is_owner(self, user) -> bool:
         return bool(user) and user.id == self.cfg.owner_id
+
+    def quiet_on(self, topic_id) -> bool:
+        """Тихий режим темы (/quiet, 09-12-2026): ответы и сообщения сессии — без звука и без упоминания
+        владельца, как ночью. Для тем, где сессия работает сама. Напоминания он не глушит."""
+        return bool(topic_id) and bool(self.store.kv_get(f"quiet:{topic_id}", False))
 
     def mirror_on(self, topic_id) -> bool:
         """Включено ли для темы временное дублирование ходов из VS Code/чужих чатов (/mirror)."""
@@ -623,7 +629,7 @@ class ClaudeTG:
             turn.extra_rows = lambda ans: files.rows(self.store, ans, InlineKeyboardButton)
             # Звук — только у последнего ответа: если в этой теме ждут ещё ходы, этот приходит беззвучно.
             # В чужих чатах не звеним вовсе — уведомление получили бы и посторонние.
-            turn.ping = lambda t=turn: not any(o is not t and not o.done and not o.inline_id
+            turn.ping = lambda t=turn: not self.quiet_on(t.topic_id) and not any(o is not t and not o.done and not o.inline_id
                                                and o.chat_id == t.chat_id and o.thread_id == t.thread_id
                                                for o in self.turns.values())
         turn.topic_id = topic["id"] if topic else None
@@ -897,6 +903,8 @@ class ClaudeTG:
             return await self.cmd_rename(reply, place, topic, args)
         if cmd == "fork":
             return await self.cmd_fork(reply, place, topic, args)
+        if cmd == "quiet":
+            return await self.cmd_quiet(reply, topic, args)
         if cmd == "mirror":
             return await self.cmd_mirror(reply, topic, args)
         if not session or session.startswith("new-"):
@@ -999,6 +1007,19 @@ class ClaudeTG:
         if topic["session_id"] and not topic["session_id"].startswith("new-"):
             await self.daemon.set_title(topic["session_id"], name)
         await reply(f"Сессия переименована: {name}", html_mode=False)
+
+    async def cmd_quiet(self, reply, topic, args):
+        arg = (args or "").strip().lower()
+        if arg not in ("on", "off", "вкл", "выкл", ""):
+            return await reply("Как пользоваться: /quiet on — тихий режим темы, /quiet off — обычный. "
+                               "Без аргумента — показать состояние.", html_mode=False)
+        if arg == "":
+            on = self.quiet_on(topic["id"])
+            return await reply(f"Тихий режим темы: <b>{'включён' if on else 'выключен'}</b>.")
+        on = arg in ("on", "вкл")
+        self.store.kv_set(f"quiet:{topic['id']}", on)
+        await reply("🔕 Тихий режим: ответы темы без звука и без упоминания." if on
+                    else "🔔 Обычный режим: последний ответ со звуком и упоминанием.", html_mode=False)
 
     async def cmd_mirror(self, reply, topic, args):
         """Временно дублировать в эту тему ходы, сделанные не через бота (VS Code, чужие чаты)."""
