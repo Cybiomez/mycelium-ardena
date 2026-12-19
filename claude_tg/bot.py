@@ -24,6 +24,7 @@ from telegram.ext import (Application, CallbackQueryHandler, ChatMemberHandler, 
                           ContextTypes, InlineQueryHandler, MessageHandler, filters)
 
 from . import render
+from .rich import rich_of, rich_photos, rich_text
 from .daemon import Daemon, DaemonError
 from .db import Store
 from .contacts import Contacts
@@ -545,16 +546,23 @@ class ClaudeTG:
         """Текст + вложения (фото/документы) сообщения или альбома → (text, attachments демона)."""
         msgs = msgs or self.albums.pop(msg.media_group_id, None) or [msg]
         texts, atts = [], []
+        async def photo_att(f):
+            data = bytes(await f.download_as_bytearray())
+            return (await self.daemon.upload("photo.jpg", "image/jpeg", base64.b64encode(data).decode()))["attachment"]
+
         for m in msgs:
             t = m.text or m.caption
+            rich = None if t else rich_of(m)   # «богатый» пост канала: текст в блоках, а не в text/caption
+            if rich:
+                t = rich_text(rich)
             if t:
                 texts.append(t)
             try:
-                if m.photo:
-                    f = await m.photo[-1].get_file()
-                    data = bytes(await f.download_as_bytearray())
-                    atts.append((await self.daemon.upload("photo.jpg", "image/jpeg",
-                                                          base64.b64encode(data).decode()))["attachment"])
+                if rich:
+                    for fid in rich_photos(rich):   # крупнейший размер каждого фото; видео — только пометкой в тексте
+                        atts.append(await photo_att(await m.get_bot().get_file(fid)))
+                elif m.photo:
+                    atts.append(await photo_att(await m.photo[-1].get_file()))
                 elif m.document:
                     if (m.document.file_size or 0) > 20 * 1024 * 1024:
                         texts.append(f"[файл {m.document.file_name} больше 20 МБ — Telegram не даёт его скачать]")
@@ -573,7 +581,9 @@ class ClaudeTG:
         r = msg.reply_to_message
         if not r or r.forum_topic_created or (msg.is_topic_message and r.message_id == msg.message_thread_id):
             return ""
-        quoted = (msg.quote.text if getattr(msg, "quote", None) else None) or r.text or r.caption or ""
+        rich = rich_of(r)
+        quoted = ((msg.quote.text if getattr(msg, "quote", None) else None) or r.text or r.caption
+                  or (rich_text(rich) if rich else ""))
         if not quoted:
             return ""
         if r.from_user and r.from_user.id == self.cfg.owner_id:
